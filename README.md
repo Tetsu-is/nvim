@@ -5,14 +5,19 @@ Refer to the [documentation](https://lazyvim.github.io/installation) to get star
 
 ## Mario dashboard
 
-Run `nvim` without arguments to open the dashboard. The `SUPER NEOVIM BROS.`
-logo, hill, bush, player, and 16×16 ground tile are editable pixel grids in
-`lua/config/mario_sprites.lua`. Each character is a palette entry; `.` is
-transparent. `lua/config/mario_art.lua` lays out the sprites and repeats
-the ground across the window. Scores and menu labels use the `lines` table
-and an 8×8 bitmap font sampled from the supplied screenshot. Each byte in
-`font` describes one row of a character. Moving the selection updates only
-the mushroom, not the artwork or lettering.
+Run `nvim` without arguments to open the dashboard. Its modules live in
+`lua/config/mario/`:
+
+- `init.lua` connects the menu to Snacks and tracks the selection. Moving
+  the selection updates only the mushroom, not the artwork or lettering.
+- `sprites.lua` holds the `SUPER NEOVIM BROS.` logo, hill, bush, player,
+  and 16×16 ground tile. Each character is a palette entry; `.` is
+  transparent. Edit `lines` for scores and menu labels. Each byte in
+  `font` describes one row of an 8×8 character.
+- `scene.lua` combines sprites and lettering on a pixel grid. `layout.lua`
+  maps that grid and the menu to terminal cells.
+- `renderer.lua` handles redraws and the colored-block fallback.
+  `graphics.lua` handles terminal image detection, upload, and placement.
 
 On Neovim 0.13 or later, kitty and Orca can display RGBA pixels. In Orca,
 enable **Inline images**. The dashboard composes the lettering and scenery

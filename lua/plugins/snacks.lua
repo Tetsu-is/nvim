@@ -21,7 +21,7 @@ return {
     opts.dashboard = opts.dashboard or {}
     opts.dashboard.sections = {
       function(dashboard)
-        return require("config.mario_dashboard")(dashboard)
+        return require("config.mario")(dashboard)
       end,
     }
     return opts
