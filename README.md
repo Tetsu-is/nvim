@@ -19,13 +19,16 @@ Run `nvim` without arguments to open the dashboard. Its modules live in
 - `renderer.lua` handles redraws and the colored-block fallback.
   `graphics.lua` handles terminal image detection, upload, and placement.
 
-On Neovim 0.13 or later, kitty and Orca can display RGBA pixels. In Orca,
-enable **Inline images**. The dashboard composes the lettering and scenery
-on one grid, scales it with nearest-neighbor sampling, and uses system zlib
-to send it in non-overlapping strips. If the terminal reports no pixel size
-or zlib is unavailable, the terminal scales the original grid instead.
-Other terminals use colored blocks and regular text. Small windows use a
-compact text menu. Neither PNG files nor Chafa are needed.
+On Neovim 0.13 or later, the dashboard probes the Kitty Graphics Protocol
+directly, even inside a multiplexer such as Herdr. It starts with colored
+blocks and regular text and switches to RGBA pixels only if the probe
+succeeds within one second. In Orca, enable **Inline images**.
+
+The dashboard composes the lettering and scenery on one grid, scales it
+with nearest-neighbor sampling, and uses system zlib to send it in
+non-overlapping strips. If the terminal reports no pixel size or zlib is
+unavailable, the terminal scales the original grid instead. Small windows
+use a compact text menu. Neither PNG files nor Chafa are needed.
 
 Move the mushroom with `j`/`k`, the arrow keys, or Tab/Shift-Tab and press Enter:
 

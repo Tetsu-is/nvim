@@ -5,14 +5,13 @@ local sprites = require("config.mario.sprites")
 local M = {}
 
 function M.detect(on_supported)
-  if not (vim.tty and vim.tty.query_apc) or vim.env.TMUX or vim.env.ZELLIJ then
-    return
-  end
-  if not (vim.env.KITTY_WINDOW_ID or vim.env.TERM == "xterm-kitty" or vim.env.TERM_PROGRAM == "Orca") then
+  if not (vim.tty and vim.tty.query_apc) then
     return
   end
   local id = vim.fn.getpid()
-  vim.tty.query_apc(("\27_Ga=q,i=%d,f=32,s=1,v=1;AAAAAA==\27\\"):format(id), { timeout = 1000 }, function(resp)
+  -- Probe the same transport as image uploads, including any multiplexer wrapping.
+  local query = ("\27_Ga=q,i=%d,f=32,s=1,v=1;AAAAAA==\27\\"):format(id)
+  vim.tty.query_apc(terminal.transform and terminal.transform(query) or query, { timeout = 1000 }, function(resp)
     if resp == ("\27_Gi=%d;OK"):format(id) then
       vim.schedule(on_supported)
       return true
