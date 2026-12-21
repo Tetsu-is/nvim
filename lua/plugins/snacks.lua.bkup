@@ -1,0 +1,113 @@
+local function enabled(item, opts)
+  local ok = item.enabled
+  if type(ok) == "function" then
+    return ok(opts)
+  end
+  return ok == nil or ok
+end
+
+local function resolve_key(item, opts)
+  if not enabled(item, opts) or item.hidden then
+    return nil
+  end
+  if item.section == "session" then
+    item = Snacks.dashboard.sections.session(item)
+    if not item then
+      return nil
+    end
+  elseif item.section then
+    return nil
+  end
+  if not item.action then
+    return nil
+  end
+  return item
+end
+
+local function button(item, inner)
+  local icon = item.icon or ""
+  local desc = item.desc or item.label or ""
+  local key = item.key or ""
+  local left = " " .. icon .. (icon ~= "" and desc ~= "" and " " or "") .. desc
+  local right = (key ~= "" and key or "") .. " "
+  local gap = math.max(inner - vim.api.nvim_strwidth(left) - vim.api.nvim_strwidth(right), 1)
+  local bar = string.rep("═", inner)
+  local text = {
+    { "╔" .. bar .. "╗\n", hl = "icon" },
+    { "║", hl = "icon" },
+    { left .. string.rep(" ", gap), hl = "desc" },
+  }
+  if key ~= "" then
+    text[#text + 1] = { key, hl = "key" }
+  end
+  text[#text + 1] = { " ║\n", hl = "icon" }
+  text[#text + 1] = { "╚" .. bar .. "╝", hl = "icon" }
+  return {
+    align = "center",
+    key = item.key,
+    action = item.action,
+    text = text,
+  }
+end
+
+local hidden = {
+  ["Find File"] = true,
+  ["New File"] = true,
+  ["Find Text"] = true,
+  ["Projects"] = true,
+  ["Lazy Extras"] = true,
+}
+
+local function keys_section(self)
+  local keys = self.opts.preset.keys
+  if type(keys) == "function" then
+    keys = keys(self)
+  end
+  local resolved = {}
+  local inner = 28
+  for _, item in ipairs(keys) do
+    local key = resolve_key(item, self.opts)
+    if key and not hidden[key.desc or key.label] then
+      local icon = key.icon or ""
+      local desc = key.desc or key.label or ""
+      local shortcut = key.key or ""
+      local left = " " .. icon .. (icon ~= "" and desc ~= "" and " " or "") .. desc
+      local right = (shortcut ~= "" and shortcut or "") .. " "
+      inner = math.max(inner, vim.api.nvim_strwidth(left) + vim.api.nvim_strwidth(right) + 2)
+      resolved[#resolved + 1] = key
+    end
+  end
+  inner = math.min(math.floor(inner * 1.3 + 0.5), self.opts.width - 4)
+  local items = {}
+  for _, key in ipairs(resolved) do
+    items[#items + 1] = button(key, inner)
+  end
+  return items
+end
+
+return {
+  "folke/snacks.nvim",
+  opts = function(_, opts)
+    opts.dashboard = opts.dashboard or {}
+    opts.dashboard.preset = opts.dashboard.preset or {}
+    opts.dashboard.preset.header = [[
+███╗   ██╗███████╗ ██████╗ ╔██   ╔██╔██╔███   ╔███
+████╗  ██║██╔════╝██╔═══██╗║██   ║██║██║████ ╔████
+██╔██╗ ██║█████╗  ██║   ██║║██   ║██║██║██╗████╗██
+██║╚██╗██║██╔══╝  ██║   ██║╚╗██ ╔██╝║██║██╚╗██╝║██
+██║ ╚████║███████╗╚██████╔╝ ╚╗████╝ ║██║██ ╚═╝ ║██
+╚═╝  ╚═══╝╚══════╝ ╚═════╝   ╚═══╝  ╚═╝╚═╝     ╚═╝
+MAC EDITION]]
+    opts.dashboard.sections = {
+      { section = "header" },
+      {
+        gap = 0,
+        padding = 1,
+        align = "center",
+        keys_section,
+      },
+      { section = "startup" },
+    }
+    return opts
+  end,
+}
