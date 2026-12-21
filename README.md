@@ -12,8 +12,8 @@ Run `nvim` without arguments to open the dashboard. Its modules live in
   the selection updates only the mushroom, not the artwork or lettering.
 - `sprites.lua` holds the `SUPER NEOVIM BROS.` logo, hill, bush, player,
   and 16×16 ground tile. Each character is a palette entry; `.` is
-  transparent. Edit `lines` for scores and menu labels. Each byte in
-  `font` describes one row of an 8×8 character.
+  transparent. Edit `lines` for scores and `menu` for the six choices.
+  Each byte in `font` describes one row of an 8×8 character.
 - `scene.lua` combines sprites and lettering on a pixel grid. `layout.lua`
   maps that grid and the menu to terminal cells.
 - `renderer.lua` handles redraws and the colored-block fallback.
@@ -27,15 +27,19 @@ or zlib is unavailable, the terminal scales the original grid instead.
 Other terminals use colored blocks and regular text. Small windows use a
 compact text menu. Neither PNG files nor Chafa are needed.
 
-Move the mushroom with `j`/`k`, the arrow keys, or Tab and press Enter:
+Move the mushroom with `j`/`k`, the arrow keys, or Tab/Shift-Tab and press Enter:
 
 | Key | Button | Action |
 | --- | --- | --- |
 | `f` | 1 FIND FILE | Search files |
 | `g` | 2 FIND TEXT | Search text in files |
+| `c` | 3 CONFIG | Search Neovim configuration files |
+| `s` | 4 RESTORE SESSION | Restore the session for the current directory |
+| `l` | 5 LAZY | Open the plugin manager |
+| `q` | 6 QUIT | Quit Neovim |
 
-The dashboard also accepts `r` (recent files), `n` (new file), `c` (configuration
-files), `l` (Lazy), and `q` (quit). When a session is available, `s` restores it.
+If no session is available, the fourth choice displays a notice. The dashboard
+also accepts `r` (recent files) and `n` (new file).
 
 To restore the previous dashboard, run this from `~/.config/nvim` and restart Neovim.
 This replaces the entire Snacks configuration, including any later edits.

@@ -1,5 +1,5 @@
 local sprites = require("config.mario.sprites")
-local M = { width = 256, height = 224, logo_y = 24 }
+local M = { width = 256, height = 264, logo_y = 24 }
 
 local function stamp(rows, sprite, left, top)
   for y, line in ipairs(sprite) do
@@ -27,28 +27,34 @@ local function glyph(char, color)
   return rows
 end
 
+function M.menu_y(index)
+  return sprites.menu.y + (index - 1) * sprites.menu.spacing
+end
+
 local function title()
   local rows = {}
-  local menu_x
   for y = 1, M.height do
     rows[y] = ("."):rep(M.width)
+  end
+  local function label(x, y, text, color)
+    for i, char in ipairs(vim.fn.split(text, "\\zs")) do
+      stamp(rows, glyph(char, color or "W"), x + (i - 1) * 8, y)
+    end
   end
   stamp(rows, sprites.logo, math.floor((M.width - #sprites.logo[1]) / 2), M.logo_y)
   for _, line in ipairs(sprites.lines) do
     for _, field in ipairs(line) do
       local x, text, color = unpack(field)
-      if line.key then
-        menu_x = x
-      end
-      for i, char in ipairs(vim.fn.split(text, "\\zs")) do
-        stamp(rows, glyph(char, color or "W"), x + (i - 1) * 8, line.y)
-      end
+      label(x, line.y, text, color)
     end
   end
-  return rows, menu_x
+  for i, item in ipairs(sprites.menu) do
+    label(sprites.menu.x, M.menu_y(i), item.text)
+  end
+  return rows
 end
 
-local panel, menu_x = title()
+local panel = title()
 
 local function landscape(width)
   local hill, bush, player, tile = sprites.hill, sprites.bush, sprites.player, sprites.ground
@@ -80,7 +86,7 @@ function M.compose(width, height)
   vim.list_extend(pixels, terrain)
   local left = math.floor((width - M.width) / 2)
   stamp(pixels, panel, left, 0)
-  return pixels, terrain, left + menu_x
+  return pixels, terrain, left + sprites.menu.x
 end
 
 return M

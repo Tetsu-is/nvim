@@ -1,6 +1,10 @@
 local scene = require("config.mario.scene")
 local sprites = require("config.mario.sprites")
 local display_width = scene.height * 4 / 3
+local menu_width = 0
+for _, item in ipairs(sprites.menu) do
+  menu_width = math.max(menu_width, vim.api.nvim_strwidth(item.text))
+end
 
 local function frame(width, height, size)
   local ratio = 2
@@ -9,7 +13,8 @@ local function frame(width, height, size)
   end
   local cols = math.min(width, math.floor(height * ratio * 4 / 3 + 0.5))
   local rows = math.min(height, math.floor(width / ratio * 3 / 4 + 0.5))
-  if width < 32 or height < 16 or rows < 12 then
+  -- Keep the selector clear of the hill and give each choice its own row.
+  if width < 48 or rows * sprites.menu.spacing < scene.height then
     return nil
   end
   return { width = cols, height = rows, top = math.ceil((height - rows) / 2) }
@@ -42,14 +47,17 @@ local function layers(width, height, box)
 end
 
 local function text_rows(width, height, box, actions)
-  local items, menu = {}, {}
+  local items = {}
   local highlights = { R = "MarioCap", P = "MarioCopyright" }
-  local function place(y, fields, key)
+  local function row(y)
+    return box.top + math.floor(box.height * y / scene.height) + 1
+  end
+  local function place(y, fields)
     local text, col = {}, 0
     for _, field in ipairs(fields) do
       local x, value, color = unpack(field)
       if not box then
-        value = value:sub(1, math.max(1, width - (key and 2 or 0)))
+        value = value:sub(1, width)
       end
       local len = vim.api.nvim_strwidth(value)
       local center = width / 2
@@ -57,22 +65,17 @@ local function text_rows(width, height, box, actions)
         center = center + (x + len * 4 - scene.width / 2) * box.width / display_width
       end
       local left = math.max(col, math.floor(center - len / 2))
-      if key then
-        menu.left, menu[key] = left, y
-      end
       text[#text + 1] = { (" "):rep(left - col), hl = "MarioSky" }
-      text[#text + 1] = { value, hl = not box and not key and "MarioBrick" or highlights[color] or "MarioSky" }
+      text[#text + 1] = { value, hl = not box and "MarioBrick" or highlights[color] or "MarioSky" }
       col = left + len
     end
     text[#text + 1] = { (" "):rep(width - col), hl = "MarioSky" }
-    items[y] = { text = text, key = key, action = actions[key] }
+    items[y] = { text = text }
   end
 
+  local first = math.max(1, math.floor((height - #sprites.menu) / 2) + 1)
   if box then
-    local function row(y)
-      return box.top + math.floor(box.height * y / scene.height) + 1
-    end
-    local hud_bottom = math.max(2, math.min(row(20), row(scene.logo_y) - 1))
+    local hud_bottom = math.max(box.top + 2, math.min(row(20), row(scene.logo_y) - 1))
     for _, line in ipairs(sprites.lines) do
       local y = row(line.y + 3.5)
       if line.y == 8 then
@@ -80,26 +83,30 @@ local function text_rows(width, height, box, actions)
       elseif line.y == 16 then
         y = hud_bottom
       elseif line.y == scene.logo_y + #sprites.logo then
-        y = math.max(y, box.top + math.ceil(box.height / 2) + 1)
-      elseif line.key == "g" then
-        y = math.max(y, menu.f + 1)
+        y = math.max(y, box.top + math.floor(box.height * line.y / scene.height + 0.5) + 1)
       end
-      place(y, line, line.key)
+      place(y, line)
     end
-  else
-    local first = math.max(1, math.floor(height / 2))
-    for _, line in ipairs(sprites.lines) do
-      if line.key then
-        place(first + (line.key == "g" and 1 or 0), line, line.key)
-      end
-    end
-    if first >= 4 then
-      for i, text in ipairs({ "  SUPER  ", " NEOVIM BROS. " }) do
-        place(first - 4 + i, { { 0, text } })
-      end
+  elseif first >= 4 then
+    for i, text in ipairs({ "  SUPER  ", " NEOVIM BROS. " }) do
+      place(first - 4 + i, { { 0, text } })
     end
   end
-  for y = 1, math.max(height, 2) do
+
+  local label_width = math.min(menu_width, math.max(1, width - 1))
+  local left = math.min(width - label_width, math.floor((width - label_width + 5) / 2))
+  local menu = { left = left, rows = {} }
+  for i, item in ipairs(sprites.menu) do
+    local y = box and row(scene.menu_y(i) + 3.5) or first + i - 1
+    local text = (" "):rep(left) .. item.text:sub(1, label_width)
+    menu.rows[i] = y
+    items[y] = {
+      text = { { text .. (" "):rep(width - #text), hl = "MarioSky" } },
+      key = item.key,
+      action = actions[item.key],
+    }
+  end
+  for y = 1, math.max(height, #sprites.menu) do
     if not items[y] then
       items[y] = { text = { { (" "):rep(width), hl = "MarioSky" } } }
     end
