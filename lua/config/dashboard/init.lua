@@ -1,8 +1,44 @@
 local api = vim.api
-local layout = require("config.mario.layout")
-local renderer = require("config.mario.renderer")
-local selector = api.nvim_create_namespace("mario_selector")
-local mushroom = { { "▟", "MarioCap" }, { "▀", "MarioStem" }, { "▙", "MarioCap" } }
+local renderer = require("config.dashboard.renderer")
+local preset_file = vim.fn.stdpath("state") .. "/dashboard-preset"
+local presets = { "records", "mario", "station", "cafe" }
+
+local function saved_preset()
+  if vim.fn.filereadable(preset_file) == 1 then
+    local name = vim.fn.readfile(preset_file, "", 1)[1]
+    if vim.tbl_contains(presets, name) then
+      return name
+    end
+    vim.notify("Invalid dashboard preset in " .. preset_file .. "; using records", vim.log.levels.WARN)
+  end
+  return presets[1]
+end
+
+local function init(d)
+  local state = { preset = saved_preset(), selected = 1, render = renderer.new(d) }
+  vim.keymap.set("n", "p", function()
+    local name = presets[(vim.fn.index(presets, state.preset) + 1) % #presets + 1]
+    if vim.fn.writefile({ name }, preset_file) ~= 0 then
+      vim.notify("Could not save dashboard preset: " .. preset_file, vim.log.levels.ERROR)
+      return
+    end
+    state.preset = name
+    d:update()
+  end, { buffer = d.buf, nowait = true, desc = "Switch dashboard preset" })
+  if package.loaded.lazy and require("lazy").stats().startuptime == 0 then
+    api.nvim_create_autocmd("User", {
+      group = d.augroup,
+      pattern = "LazyVimStarted",
+      once = true,
+      callback = function()
+        if state.preset == "cafe" and d.win and api.nvim_win_is_valid(d.win) then
+          d:update()
+        end
+      end,
+    })
+  end
+  return state
+end
 
 local function shortcuts(d)
   local preset = d.opts.preset.keys
@@ -30,7 +66,6 @@ local function shortcuts(d)
 end
 
 local function navigation(d, state, menu)
-  local marker = menu.left - 5
   local function mark()
     local y = api.nvim_win_get_cursor(d.win)[1]
     local index = vim.fn.index(menu.rows, y)
@@ -38,12 +73,7 @@ local function navigation(d, state, menu)
       return
     end
     state.selected = index + 1
-    api.nvim_buf_set_extmark(d.buf, selector, y - 1, 0, {
-      id = 1,
-      virt_text_win_col = math.max(0, marker),
-      virt_text = menu.left >= 4 and mushroom or { { "▀", "MarioStem" } },
-      priority = 200,
-    })
+    state.render.select(state.selected)
   end
 
   local function focus(index)
@@ -62,18 +92,14 @@ local function navigation(d, state, menu)
     end, { buffer = d.buf, nowait = true })
   end
   focus(state.selected)
-  return function(column)
-    marker = column
-    mark()
-  end
 end
 
 return function(d)
-  d.mario = d.mario or { selected = 1, render = renderer.new(d) }
-  local state = d.mario
+  d.pixel_dashboard = d.pixel_dashboard or init(d)
+  local state = d.pixel_dashboard
+  local layout = require("config." .. state.preset .. ".layout")
   local width, height = api.nvim_win_get_width(d.win), api.nvim_win_get_height(d.win)
   d.opts.width, d.opts.row, d.opts.col = width, 0, 0
-  renderer.highlights()
   local actions = shortcuts(d)
   local items, menu, layers = layout(width, height, Snacks.image.terminal.size(), actions)
   for _, key in ipairs({ "n", "r" }) do
@@ -87,8 +113,8 @@ return function(d)
     pattern = "SnacksDashboardUpdatePost",
     once = true,
     callback = function()
-      local move_marker = navigation(d, state, menu)
-      state.render(layers, move_marker)
+      state.render.draw(layers, menu, state.selected)
+      navigation(d, state, menu)
     end,
   })
   return items

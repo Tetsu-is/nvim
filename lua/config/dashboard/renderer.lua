@@ -1,22 +1,13 @@
 local api = vim.api
-local graphics = require("config.mario.graphics")
-local colors = require("config.mario.sprites").colors
-local ns = api.nvim_create_namespace("mario_artwork")
+local graphics = require("config.dashboard.graphics")
+local ns = api.nvim_create_namespace("dashboard_artwork")
+local selector = api.nvim_create_namespace("dashboard_selector")
 local M = {}
-
-function M.highlights()
-  api.nvim_set_hl(0, "MarioSky", { fg = colors.W, bg = colors["."], bold = true })
-  api.nvim_set_hl(0, "MarioCursor", { bg = colors["."], blend = 100 })
-  api.nvim_set_hl(0, "MarioBrick", { fg = colors.P, bg = colors.R, bold = true })
-  api.nvim_set_hl(0, "MarioCopyright", { fg = colors.P, bg = colors["."], bold = true })
-  api.nvim_set_hl(0, "MarioCap", { fg = colors.R, bg = colors["."] })
-  api.nvim_set_hl(0, "MarioStem", { fg = colors.R, bg = colors.P })
-end
 
 -- The top-left sample is the background; the other three select the glyph.
 local quadrants = { " ", "▝", "▖", "▞", "▗", "▐", "▄", "▟" }
 
-local function paint(buf, layer, groups)
+local function paint(buf, layer, colors, groups)
   local pixels = layer.pixels
   local dx, dy = #pixels[1] / layer.width, #pixels / layer.height
   for y = 0, layer.height - 1 do
@@ -45,7 +36,7 @@ local function paint(buf, layer, groups)
         elseif tr == bg then
           fg = br
         end
-        local name = ("MarioPixel%02x%02x"):format(fg:byte(), bg:byte())
+        local name = ("DashboardPixel%02x%02x"):format(fg:byte(), bg:byte())
         if not groups[name] then
           api.nvim_set_hl(0, name, { fg = colors[fg], bg = colors[bg] })
           groups[name] = true
@@ -57,13 +48,13 @@ local function paint(buf, layer, groups)
   end
 end
 
-local function mask_labels(d, width)
+local function mask_labels(d, background)
   -- Keep the labels for Snacks navigation without relying on invisible text colors.
-  local blank = (" "):rep(width)
+  local blank = (" "):rep(api.nvim_win_get_width(d.win))
   for row, line in ipairs(d.lines) do
     if line:find("%S") then
       api.nvim_buf_set_extmark(d.buf, ns, row - 1, 0, {
-        virt_text = { { blank, "MarioSky" } },
+        virt_text = { { blank, background } },
         virt_text_win_col = 0,
         priority = 150,
       })
@@ -97,13 +88,14 @@ local function watch(d, hide, refresh)
 end
 
 function M.new(d)
+  local renderer = {}
   local backend = "unchecked"
-  local layers, image, on_ready
+  local layers, image, menu, selected
 
   local function sync_cursor()
-    vim.opt.guicursor:remove("n:MarioCursor")
+    vim.opt.guicursor:remove("n:DashboardCursor")
     if image and api.nvim_get_current_win() == d.win then
-      vim.opt.guicursor:append("n:MarioCursor")
+      vim.opt.guicursor:append("n:DashboardCursor")
     end
   end
 
@@ -115,7 +107,13 @@ function M.new(d)
     end
     if api.nvim_buf_is_valid(d.buf) then
       api.nvim_buf_clear_namespace(d.buf, ns, 0, -1)
+      api.nvim_buf_clear_namespace(d.buf, selector, 0, -1)
     end
+  end
+
+  local function mark()
+    api.nvim_buf_clear_namespace(d.buf, selector, 0, -1)
+    menu.mark(d.buf, selector, selected, image ~= nil)
   end
 
   local function refresh()
@@ -127,14 +125,14 @@ function M.new(d)
       return
     end
     local first_placement = not image
-    image = image or graphics.upload(layers.scene)
+    image = image or graphics.upload(layers.scene, layers.colors)
     sync_cursor()
     if first_placement then
-      mask_labels(d, layers.scene.width)
-      on_ready(layers.marker)
+      mask_labels(d, layers.background)
+      mark()
       vim.cmd.redraw()
     end
-    graphics.place(image, d.win)
+    graphics.place(image, d.win, selected)
   end
 
   local function enable_graphics()
@@ -147,12 +145,25 @@ function M.new(d)
     refresh()
   end
 
-  return function(next_layers, ready)
+  function renderer.select(index)
+    if index == selected then
+      return
+    end
+    selected = index
+    mark()
+    if image then
+      graphics.place(image, d.win, selected)
+    end
+  end
+
+  function renderer.draw(next_layers, next_menu, index)
     hide()
-    layers, on_ready = next_layers, ready
+    layers, menu, selected = next_layers, next_menu, index
+    mark()
     if not layers then
       return
     end
+    api.nvim_set_hl(0, "DashboardCursor", { bg = layers.colors["."], blend = 100 })
     if backend == "unchecked" then
       backend = "blocks"
       graphics.detect(enable_graphics)
@@ -161,10 +172,12 @@ function M.new(d)
       vim.schedule(refresh)
     else
       local groups = {}
-      paint(d.buf, layers.logo, groups)
-      paint(d.buf, layers.terrain, groups)
+      for _, block in ipairs(layers.blocks) do
+        paint(d.buf, block, layers.colors, groups)
+      end
     end
   end
+  return renderer
 end
 
 return M

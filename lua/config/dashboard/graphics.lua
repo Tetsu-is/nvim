@@ -1,7 +1,6 @@
 local api = vim.api
 local ffi = require("ffi")
 local terminal = Snacks.image.terminal
-local sprites = require("config.mario.sprites")
 local M = {}
 
 function M.detect(on_supported)
@@ -19,14 +18,8 @@ function M.detect(on_supported)
   end)
 end
 
-local rgba = {}
-for key, color in pairs(sprites.colors) do
-  rgba[key] =
-    string.char(math.floor(color / 65536), math.floor(color / 256) % 256, color % 256, key == "." and 0 or 255)
-end
-
 -- Expand whole dots before upload: both kitty and Orca smooth images they stretch.
-local function rasterize(pixels, width, height, top, bottom)
+local function rasterize(pixels, rgba, width, height, top, bottom)
   local dx, dy = width / #pixels[1], #pixels / height
   local rows = {}
   local previous, line
@@ -67,51 +60,114 @@ local function transmit(request, raw)
   end
 end
 
-function M.upload(scene)
+-- Group adjacent terminal rows that share the same set of distinct frames.
+-- A selection change can then choose a different crop without sending pixels.
+local function bands(scene)
+  local frames = scene.frames
+  if #frames == 1 then
+    return { { top = 0, rows = scene.height, sources = frames } }, scene.height
+  end
+  local result, total = {}, 0
+  local height = #frames[1]
+  for row = 0, scene.height - 1 do
+    local first = math.floor(row * height / scene.height) + 1
+    local last = math.ceil((row + 1) * height / scene.height)
+    local seen, sources, variants = {}, {}, {}
+    for i, pixels in ipairs(frames) do
+      local key = table.concat(pixels, "", first, last)
+      if not seen[key] then
+        sources[#sources + 1] = pixels
+        seen[key] = #sources
+      end
+      variants[i] = seen[key]
+    end
+    local band = result[#result]
+    if not band or not vim.deep_equal(band.variants, variants) then
+      band = { top = row, rows = 0, sources = sources, variants = variants }
+      result[#result + 1] = band
+    end
+    band.rows = band.rows + 1
+    total = total + #sources
+  end
+  return result, total
+end
+
+function M.upload(scene, colors)
+  local rgba = {}
+  for key, color in pairs(colors) do
+    rgba[key] = string.char(
+      math.floor(color / 65536),
+      math.floor(color / 256) % 256,
+      color % 256,
+      key == scene.transparent and 0 or 255
+    )
+  end
   local size = terminal.size()
   local width = math.floor(scene.width * size.cell_width + 0.5)
   local height = math.floor(scene.height * size.cell_height + 0.5)
-  local image = { width = scene.width, strips = {} }
+  local image = { width = scene.width, left = scene.left or 0, strips = {} }
   local id = vim.fn.getpid() * 256 + 1
   local ok, zlib = pcall(ffi.load, ffi.os == "Linux" and "libz.so.1" or "z")
   if not ok then
     vim.notify_once("Dashboard: using original dots without zlib: " .. zlib, vim.log.levels.WARN)
   end
-  if not ok or width == 0 or height == 0 then
-    local pixels = scene.pixels
-    local raw = table.concat(pixels):gsub(".", rgba)
-    transmit({ i = id, s = #pixels[1], v = #pixels }, raw)
-    image.strips[1] = { id = id, top = scene.top, rows = scene.height, pw = #pixels[1], ph = #pixels }
-    return image
+  local scaled = ok and width > 0 and height > 0
+  if not scaled then
+    width, height = #scene.frames[1][1], math.max(#scene.frames[1], scene.height)
   end
 
-  -- Orca reports device pixels but stores at most 32 MB of canvas pixels.
-  while vim.env.TERM_PROGRAM == "Orca" and width * height > 8000000 do
+  local function upload(raw, top, rows, ph, variants)
+    local request = { i = id, s = width, v = #raw / (width * 4) }
+    if scaled then
+      request.o = "z"
+      raw = compress(zlib, raw)
+    end
+    transmit(request, raw)
+    id = id + 1
+    return { id = request.i, top = top, rows = rows, pw = width, ph = ph, variants = variants }
+  end
+
+  if scene.whole_frames then
+    -- Preload contiguous frames rather than cutting the artwork into menu-height bands.
+    local scale = math.min(1, math.sqrt(8000000 / (#scene.frames * width * height)), 10000 / math.max(width, height))
+    width, height = math.floor(width * scale), math.floor(height * scale)
+    image.frames = {}
+    for i, pixels in ipairs(scene.frames) do
+      local raw = rasterize(pixels, rgba, width, height, 0, height)
+      image.frames[i] = upload(raw, scene.top, scene.height, height)
+    end
+    return image
+  end
+  local parts, total = bands(scene)
+  -- Include alternate crops in the 32 MB canvas budget, even behind a multiplexer.
+  while (vim.env.TERM_PROGRAM == "Orca" or total > scene.height) and width * height * total / scene.height > 8000000 do
     width, height = math.ceil(width / 2), math.ceil(height / 2)
   end
-  -- Split at cell boundaries to fit Orca's 8 MiB decoded limit per image.
   width = math.min(width, 10000)
   local cell_height = height / scene.height
-  local limit = math.floor(8 * 1024 * 1024 / (width * 4))
-  local step = math.max(1, math.floor(math.min(limit, 10000) / cell_height))
-  for row = 0, scene.height - 1, step do
-    local rows = math.min(step, scene.height - row)
-    local top = math.floor(row * cell_height + 0.5)
-    local bottom = math.floor((row + rows) * cell_height + 0.5)
-    local raw = rasterize(scene.pixels, width, height, top, bottom)
-    transmit({ i = id, s = width, v = bottom - top, o = "z" }, compress(zlib, raw))
-    image.strips[#image.strips + 1] = { id = id, top = scene.top + row, rows = rows, pw = width, ph = bottom - top }
-    id = id + 1
+  local limit = math.min(10000, math.floor(8 * 1024 * 1024 / (width * 4)))
+  for _, part in ipairs(parts) do
+    local step = math.max(1, math.floor(math.floor(limit / #part.sources) / cell_height))
+    for row = part.top, part.top + part.rows - 1, step do
+      local rows = math.min(step, part.top + part.rows - row)
+      local top = math.floor(row * cell_height + 0.5)
+      local bottom = math.floor((row + rows) * cell_height + 0.5)
+      local crops = {}
+      for i, pixels in ipairs(part.sources) do
+        crops[i] = rasterize(pixels, rgba, width, height, top, bottom)
+      end
+      image.strips[#image.strips + 1] = upload(table.concat(crops), scene.top + row, rows, bottom - top, part.variants)
+    end
   end
   return image
 end
 
 -- Cell rectangles relative to the dashboard window.
-local function overlays(pos)
+local function overlays(pos, dashboard)
   local rects = {}
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
     local cfg = api.nvim_win_get_config(win)
-    if cfg.relative ~= "" and cfg.focusable ~= false then
+    if win ~= dashboard and cfg.relative ~= "" and cfg.focusable ~= false then
       local p = api.nvim_win_get_position(win)
       local pad = cfg.border and 1 or 0
       rects[#rects + 1] = {
@@ -128,7 +184,7 @@ end
 local function visible_segments(row, width, rects)
   local cuts = {}
   for _, rect in ipairs(rects) do
-    if row >= rect.top and row < rect.bottom then
+    if row >= rect.top and row < rect.bottom and rect.left < width and rect.right > 0 then
       cuts[#cuts + 1] = { math.max(0, rect.left), math.min(width, rect.right) }
     end
   end
@@ -167,7 +223,7 @@ local function place_strip(strip, width, pos, rects)
           p = count,
           C = 1,
           x = x0,
-          y = y0,
+          y = y0 + ((strip.variant or 1) - 1) * strip.ph,
           w = math.floor(seg[2] * cell_w + 0.5) - x0,
           h = math.floor(row * cell_h + 0.5) - y0,
           c = seg[2] - seg[1],
@@ -183,22 +239,47 @@ local function place_strip(strip, width, pos, rects)
   strip.placed = count
 end
 
-function M.place(image, win)
+function M.place(image, win, selected)
   local pos = api.nvim_win_get_position(win)
-  local rects = overlays(pos)
-  if vim.deep_equal(image.pos, pos) and vim.deep_equal(image.rects, rects) then
+  pos[2] = pos[2] + image.left
+  local rects = overlays(pos, win)
+  local moved = not vim.deep_equal(image.pos, pos) or not vim.deep_equal(image.rects, rects)
+  if not moved and image.selected == selected then
     return
   end
-  image.pos, image.rects = pos, rects
-  terminal.write("\0277")
-  for _, strip in ipairs(image.strips) do
-    place_strip(strip, image.width, pos, rects)
+  local previous = image.selected
+  image.pos, image.rects, image.selected = pos, rects, selected
+  if image.frames then
+    terminal.write("\0277")
+    place_strip(image.frames[selected], image.width, pos, rects)
+    -- Place first, then retire only the old placements, keeping their pixels cached.
+    if previous and previous ~= selected then
+      local old = image.frames[previous]
+      terminal.request({ a = "d", d = "i", i = old.id })
+      old.placed = 0
+    end
+    terminal.write("\0278")
+    return
   end
-  terminal.write("\0278")
+  local placing = false
+  for _, strip in ipairs(image.strips) do
+    local variant = strip.variants and strip.variants[selected] or 1
+    if moved or strip.variant ~= variant then
+      if not placing then
+        terminal.write("\0277")
+        placing = true
+      end
+      strip.variant = variant
+      place_strip(strip, image.width, pos, rects)
+    end
+  end
+  if placing then
+    terminal.write("\0278")
+  end
 end
 
 function M.delete(image)
-  for _, strip in ipairs(image.strips) do
+  for _, strip in ipairs(image.frames or image.strips) do
     terminal.request({ a = "d", d = "I", i = strip.id })
   end
 end

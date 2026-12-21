@@ -1,5 +1,7 @@
 local scene = require("config.mario.scene")
 local sprites = require("config.mario.sprites")
+local api = vim.api
+local mushroom = { { "▟", "MarioCap" }, { "▀", "MarioStem" }, { "▙", "MarioCap" } }
 local display_width = scene.height * 4 / 3
 local menu_width = 0
 for _, item in ipairs(sprites.menu) do
@@ -34,15 +36,19 @@ local function layers(width, height, box)
   return {
     -- Center the mushroom 12 dots before the text, leaving room for all three cells.
     marker = math.floor(math.min((menu_x - 12) * scale - 1, menu_x * scale - 4)),
-    scene = { pixels = pixels, top = box.top, width = width, height = height - box.top },
-    logo = {
-      pixels = sprites.logo,
-      top = top,
-      left = math.floor((width - cols) / 2),
-      width = cols,
-      height = box.top + row(scene.logo_y + #sprites.logo) - top,
+    colors = sprites.colors,
+    background = "MarioSky",
+    scene = { frames = { pixels }, top = box.top, width = width, height = height - box.top, transparent = "." },
+    blocks = {
+      {
+        pixels = sprites.logo,
+        top = top,
+        left = math.floor((width - cols) / 2),
+        width = cols,
+        height = box.top + row(scene.logo_y + #sprites.logo) - top,
+      },
+      { pixels = terrain, top = height - row(#terrain), left = 0, width = width, height = row(#terrain) },
     },
-    terrain = { pixels = terrain, top = height - row(#terrain), left = 0, width = width, height = row(#terrain) },
   }
 end
 
@@ -115,7 +121,22 @@ local function text_rows(width, height, box, actions)
 end
 
 return function(width, height, size, actions)
+  local colors = sprites.colors
+  api.nvim_set_hl(0, "MarioSky", { fg = colors.W, bg = colors["."], bold = true })
+  api.nvim_set_hl(0, "MarioBrick", { fg = colors.P, bg = colors.R, bold = true })
+  api.nvim_set_hl(0, "MarioCopyright", { fg = colors.P, bg = colors["."], bold = true })
+  api.nvim_set_hl(0, "MarioCap", { fg = colors.R, bg = colors["."] })
+  api.nvim_set_hl(0, "MarioStem", { fg = colors.R, bg = colors.P })
   local box = frame(width, height, size)
   local items, menu = text_rows(width, height, box, actions)
-  return items, menu, box and layers(width, height, box)
+  local art = box and layers(width, height, box)
+  function menu.mark(buf, ns, index, graphics)
+    local marker = graphics and art.marker or menu.left - 5
+    api.nvim_buf_set_extmark(buf, ns, menu.rows[index] - 1, 0, {
+      virt_text_win_col = math.max(0, marker),
+      virt_text = menu.left >= 4 and mushroom or { { "▀", "MarioStem" } },
+      priority = 200,
+    })
+  end
+  return items, menu, art
 end

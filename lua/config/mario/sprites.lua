@@ -1,3 +1,8 @@
+local menu = { x = 80, y = 132, spacing = 16 }
+for i, item in ipairs(require("config.dashboard.menu")) do
+  menu[i] = { key = item.key, text = i .. " " .. item.text }
+end
+
 -- One character per dot, sampled from the supplied title screen. Dots are transparent.
 return {
   colors = {
@@ -58,17 +63,7 @@ return {
     { y = 112, { 104, "©1985 NINTENDO", "P" } },
     { y = 228, { 88, "TOP- 000000" } },
   },
-  menu = {
-    x = 80,
-    y = 132,
-    spacing = 16,
-    { key = "f", text = "1 FIND FILE" },
-    { key = "g", text = "2 FIND TEXT" },
-    { key = "c", text = "3 CONFIG" },
-    { key = "s", text = "4 RESTORE SESSION" },
-    { key = "l", text = "5 LAZY" },
-    { key = "q", text = "6 QUIT" },
-  },
+  menu = menu,
   logo = {
     "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP",
     "PRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR#",
