@@ -26,12 +26,11 @@ Move the mushroom with `j`/`k`, the arrow keys, or Tab and press Enter:
 
 | Key | Button | Action |
 | --- | --- | --- |
-| `f` | 1 PLAYER GAME | Search files |
-| `r` | 2 PLAYER GAME | Search recent files |
+| `f` | 1 FIND FILE | Search files |
+| `g` | 2 FIND TEXT | Search text in files |
 
-The dashboard also accepts `n` (new file), `c` (configuration files), `l` (Lazy),
-and `q` (quit). When a session is available, `s` restores it; otherwise `g`
-searches text.
+The dashboard also accepts `r` (recent files), `n` (new file), `c` (configuration
+files), `l` (Lazy), and `q` (quit). When a session is available, `s` restores it.
 
 To restore the previous dashboard, run this from `~/.config/nvim` and restart Neovim.
 This replaces the entire Snacks configuration, including any later edits.

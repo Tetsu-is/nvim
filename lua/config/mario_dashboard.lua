@@ -35,11 +35,10 @@ local function shortcuts(d)
       actions.s = session.action
     end
   end
-  local extra = actions.s and "s" or "g"
-  if d.mario_extra and d.mario_extra ~= extra then
-    vim.keymap.del("n", d.mario_extra, { buffer = d.buf })
+  if d.mario_session and not actions.s then
+    vim.keymap.del("n", "s", { buffer = d.buf })
   end
-  d.mario_extra = extra
+  d.mario_session = actions.s ~= nil
   return actions
 end
 
@@ -82,7 +81,7 @@ local function layout(d, width, height, box, compact)
   for _, line in ipairs(sprites.lines) do
     if compact then
       if line.key then
-        place(math.max(1, math.floor(height / 2)) + (line.key == "r" and 1 or 0), line, line.key)
+        place(math.max(1, math.floor(height / 2)) + (line.key == "g" and 1 or 0), line, line.key)
       end
     else
       local y = row(line.y + 3.5)
@@ -92,7 +91,7 @@ local function layout(d, width, height, box, compact)
         y = hud_bottom
       elseif line.y == 112 then
         y = math.max(y, box.top + math.ceil(box.height / 2) + 1)
-      elseif line.key == "r" then
+      elseif line.key == "g" then
         y = math.max(y, rows.f + 1)
       end
       place(y, line, line.key)
@@ -108,10 +107,12 @@ local function layout(d, width, height, box, compact)
       place(rows.f - 4 + i, { { 0, text } })
     end
   end
-  for _, key in ipairs({ "n", "l", "c", "q", d.mario_extra }) do
-    items[#items + 1] = { hidden = true, key = key, action = actions[key] }
+  for _, key in ipairs({ "n", "l", "c", "q", "r", "s" }) do
+    if actions[key] then
+      items[#items + 1] = { hidden = true, key = key, action = actions[key] }
+    end
   end
-  return items, menu_left, rows.f, rows.r
+  return items, menu_left, rows.f, rows.g
 end
 
 local function navigation(d, left, first, second)
