@@ -36,7 +36,7 @@ local function title()
   for y = 1, 184 do
     rows[y] = ("."):rep(208)
   end
-  stamp(rows, sprites.logo, 16, 24)
+  stamp(rows, sprites.logo, math.floor((#rows[1] - #sprites.logo[1]) / 2), 24)
   for _, line in ipairs(sprites.lines) do
     for _, field in ipairs(line) do
       local x, text, color = unpack(field)
@@ -166,7 +166,7 @@ local function upload(terminal, scene)
     local pixels = scene.pixels
     local raw = table.concat(pixels):gsub(".", rgba)
     transmit(terminal, { i = id, s = #pixels[1], v = #pixels }, raw)
-    return { { id = id, top = scene.top, rows = scene.height } }
+    return { { id = id, top = scene.top, rows = scene.height, pw = #pixels[1], ph = #pixels } }
   end
 
   -- Orca reports device pixels but stores at most 32 MB of canvas pixels.
@@ -185,19 +185,121 @@ local function upload(terminal, scene)
     local bottom = math.floor((row + rows) * cell_height + 0.5)
     local raw = rasterize(scene.pixels, width, height, top, bottom)
     transmit(terminal, { i = id, s = width, v = bottom - top, o = "z" }, compress(zlib, raw))
-    images[#images + 1] = { id = id, top = scene.top + row, rows = rows }
+    images[#images + 1] = { id = id, top = scene.top + row, rows = rows, pw = width, ph = bottom - top }
     id = id + 1
   end
   return images
 end
 
+local refresh
+
+local function sync_cursor(d)
+  vim.opt.guicursor:remove("n:MarioCursor")
+  if d.mario_images and api.nvim_get_current_win() == d.win then
+    vim.opt.guicursor:append("n:MarioCursor")
+  end
+end
+
+-- Cell rectangles (window-relative) of floating windows that would otherwise be hidden under the image.
+local function overlays(d)
+  local pos = api.nvim_win_get_position(d.win)
+  local rects = {}
+  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+    local cfg = api.nvim_win_get_config(win)
+    if cfg.relative ~= "" and cfg.focusable ~= false then
+      local p = api.nvim_win_get_position(win)
+      local pad = cfg.border and 1 or 0
+      rects[#rects + 1] = {
+        top = p[1] - pad - pos[1],
+        bottom = p[1] + api.nvim_win_get_height(win) + pad - pos[1],
+        left = p[2] - pad - pos[2],
+        right = p[2] + api.nvim_win_get_width(win) + pad - pos[2],
+      }
+    end
+  end
+  return rects
+end
+
+local function place(d)
+  local terminal = Snacks.image.terminal
+  local pos = api.nvim_win_get_position(d.win)
+  local width = d.mario_layers.scene.width
+  local rects = overlays(d)
+  local signature = vim.inspect({ rects, pos, width })
+  if d.mario_signature == signature then
+    return
+  end
+  d.mario_signature = signature
+  terminal.write("\0277")
+  for _, image in ipairs(d.mario_images) do
+    local count = 0
+    local function flush(first, last, segments)
+      for _, seg in ipairs(segments) do
+        local cell_w, cell_h = image.pw / width, image.ph / image.rows
+        local x0 = math.floor(seg[1] * cell_w + 0.5)
+        local y0 = math.floor(first * cell_h + 0.5)
+        terminal.set_cursor({ pos[1] + image.top + first + 1, pos[2] + seg[1] })
+        count = count + 1
+        -- Reusing placement ids replaces them in place, which avoids flicker.
+        terminal.request({
+          a = "p",
+          i = image.id,
+          p = count,
+          C = 1,
+          x = x0,
+          y = y0,
+          w = math.floor(seg[2] * cell_w + 0.5) - x0,
+          h = math.floor((last + 1) * cell_h + 0.5) - y0,
+          c = seg[2] - seg[1],
+          r = last - first + 1,
+        })
+      end
+    end
+    local first, key, segments
+    for r = 0, image.rows do
+      local row, cuts = image.top + r, {}
+      for _, rect in ipairs(rects) do
+        if row >= rect.top and row < rect.bottom then
+          cuts[#cuts + 1] = { math.max(0, rect.left), math.min(width, rect.right) }
+        end
+      end
+      table.sort(cuts, function(a, b)
+        return a[1] < b[1]
+      end)
+      local segs, x = {}, 0
+      for _, cut in ipairs(cuts) do
+        if cut[1] > x then
+          segs[#segs + 1] = { x, cut[1] }
+        end
+        x = math.max(x, cut[2])
+      end
+      if x < width then
+        segs[#segs + 1] = { x, width }
+      end
+      local k = r < image.rows and vim.inspect(segs) or nil
+      if k ~= key then
+        if key then
+          flush(first, r - 1, segments)
+        end
+        first, key, segments = r, k, segs
+      end
+    end
+    for stale = count + 1, image.placed or 0 do
+      terminal.request({ a = "d", d = "i", i = image.id, p = stale })
+    end
+    image.placed = count
+  end
+  terminal.write("\0278")
+end
+
 local function hide(d)
   if d.mario_images then
-    vim.opt.guicursor:remove("n:MarioCursor")
     for _, image in ipairs(d.mario_images) do
       Snacks.image.terminal.request({ a = "d", d = "I", i = image.id })
     end
     d.mario_images = nil
+    d.mario_signature = nil
+    sync_cursor(d)
   end
   if api.nvim_buf_is_valid(d.buf) then
     api.nvim_buf_clear_namespace(d.buf, ns, 0, -1)
@@ -208,16 +310,16 @@ local function show(d)
   if
     d.mario_images
     or not d.mario_layers
-    or api.nvim_get_current_buf() ~= d.buf
-    or api.nvim_get_current_win() ~= d.win
+    or not d.win
+    or not api.nvim_win_is_valid(d.win)
+    or api.nvim_win_get_buf(d.win) ~= d.buf
   then
     return
   end
   local terminal = Snacks.image.terminal
-  local pos = api.nvim_win_get_position(d.win)
   local scene = d.mario_layers.scene
   d.mario_images = upload(terminal, scene)
-  vim.opt.guicursor:append("n:MarioCursor")
+  sync_cursor(d)
   -- Keep the labels for Snacks navigation without relying on invisible text colors.
   local blank = (" "):rep(scene.width)
   for row, line in ipairs(d.lines) do
@@ -231,12 +333,7 @@ local function show(d)
   end
   d.mario_mark()
   vim.cmd.redraw()
-  terminal.write("\0277")
-  for _, image in ipairs(d.mario_images) do
-    terminal.set_cursor({ pos[1] + image.top + 1, pos[2] })
-    terminal.request({ a = "p", i = image.id, C = 1, c = scene.width, r = image.rows })
-  end
-  terminal.write("\0278")
+  place(d)
 end
 
 local function detect(d)
@@ -260,21 +357,24 @@ local function detect(d)
         hide(d)
       end
       d.on("Closed", remove, d.augroup)
-      api.nvim_create_autocmd({ "WinLeave", "BufLeave", "VimSuspend", "VimLeavePre" }, {
-        group = d.augroup,
-        buffer = d.buf,
-        callback = remove,
-      })
-      api.nvim_create_autocmd({ "WinEnter", "BufEnter", "VimResume" }, {
-        group = d.augroup,
-        buffer = d.buf,
-        callback = function()
-          -- Snacks schedules picker teardown after restoring focus to the dashboard.
-          vim.defer_fn(function()
-            show(d)
-          end, 0)
-        end,
-      })
+      api.nvim_create_autocmd({ "VimSuspend", "VimLeavePre" }, { group = d.augroup, callback = remove })
+      -- Snacks and lazy.nvim open/close floats asynchronously, so re-evaluate after the event loop settles.
+      api.nvim_create_autocmd(
+        { "WinEnter", "WinLeave", "WinNew", "WinClosed", "BufEnter", "BufWinEnter", "WinResized", "VimResume", "CmdlineEnter", "CmdlineChanged", "CmdlineLeave" },
+        {
+          group = d.augroup,
+          callback = function()
+            -- The float may still exist right after the event, so check again once it has settled.
+            for _, delay in ipairs({ 10, 100 }) do
+              vim.defer_fn(function()
+                if d.win and api.nvim_win_is_valid(d.win) then
+                  refresh(d)
+                end
+              end, delay)
+            end
+          end,
+        }
+      )
       api.nvim_buf_clear_namespace(d.buf, ns, 0, -1)
       show(d)
     end)
@@ -326,6 +426,20 @@ local function paint(buf, layer, groups)
   end
 end
 
+function refresh(d)
+  if not d.win or not api.nvim_win_is_valid(d.win) or not d.mario_layers then
+    return
+  end
+  if api.nvim_win_get_buf(d.win) ~= d.buf then
+    hide(d)
+  elseif d.mario_images then
+    place(d)
+    sync_cursor(d)
+  else
+    show(d)
+  end
+end
+
 function M.render(d, width, height, box)
   hide(d)
   d.mario_layers = box and layers(width, height, box) or nil
@@ -338,7 +452,7 @@ function M.render(d, width, height, box)
   end
   if d.mario_native then
     vim.schedule(function()
-      show(d)
+      refresh(d)
     end)
   else
     local groups = {}

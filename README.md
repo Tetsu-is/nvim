@@ -5,8 +5,8 @@ Refer to the [documentation](https://lazyvim.github.io/installation) to get star
 
 ## Mario dashboard
 
-Run `nvim` without arguments to open the dashboard. The logo, hill, bush,
-player, and 16×16 ground tile are editable pixel grids in
+Run `nvim` without arguments to open the dashboard. The `SUPER NEOVIM BROS.`
+logo, hill, bush, player, and 16×16 ground tile are editable pixel grids in
 `lua/config/mario_sprites.lua`. Each character is a palette entry; `.` is
 transparent. `lua/config/mario_art.lua` lays out the sprites and repeats
 the ground across the window. Scores and menu labels use the `lines` table

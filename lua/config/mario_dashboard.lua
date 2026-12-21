@@ -103,7 +103,7 @@ local function layout(d, width, height, box, compact)
     end
   end
   if compact and rows.f >= 4 then
-    for i, text in ipairs({ "  SUPER  ", " MARIO BROS. " }) do
+    for i, text in ipairs({ "  SUPER  ", " NEOVIM BROS. " }) do
       place(rows.f - 4 + i, { { 0, text } })
     end
   end

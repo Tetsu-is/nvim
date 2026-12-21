@@ -1,5 +1,8 @@
 return {
   "folke/snacks.nvim",
+  keys = {
+    { "<leader>D", function() Snacks.dashboard() end, desc = "Dashboard" },
+  },
   opts = function(_, opts)
     opts.picker = opts.picker or {}
     opts.picker.sources = opts.picker.sources or {}
